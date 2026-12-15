@@ -1,0 +1,8 @@
+{
+  "name": "Ghost Downloader",
+  "description": "High-speed multi-threaded Android download manager with smart link parsing, live HLS/M3U8 recording, mirror acceleration, checksum verification, and browser external downloader integration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

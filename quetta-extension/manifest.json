@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "Ghost Video Grabber",
+  "version": "1.1.0",
+  "description": "Grabs playing video, MP4, and HLS/M3U8 links with estimated file size and headers, and opens Ghost Downloader's floating popup directly over Quetta.",
+  "permissions": [
+    "webRequest",
+    "tabs",
+    "activeTab",
+    "storage"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "icons": {
+    "48": "icon.png",
+    "128": "icon.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Ghost Video Grabber",
+    "default_icon": {
+      "48": "icon.png",
+      "128": "icon.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["page_hook.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Ghost Downloader</string>
+    <string name="nav_tasks">Tasks</string>
+    <string name="nav_browser">Browser</string>
+    <string name="nav_settings">Settings</string>
+    <string name="new_download">New Download</string>
+    <string name="empty_tasks_title">No downloads queued</string>
+    <string name="empty_tasks_subtitle">Tap + to add an HTTP, GitHub, HuggingFace, ArXiv, M3U8, or wrapped link, or send a download straight from Quetta Browser.</string>
+    <string name="notification_channel_active_name">Active Downloads</string>
+    <string name="notification_channel_active_desc">Live transfer progress, speed, and pause/resume controls</string>
+    <string name="notification_channel_complete_name">Completed Downloads</string>
+    <string name="notification_channel_complete_desc">Alerts when a download finishes or encounters an error</string>
+</resources>
