@@ -38,3 +38,4 @@
 ## Build & Testing Rules
 - All changes must compile cleanly; verify with a single build at the end (no clean builds unless broken; do not run `testDebugUnitTest`).
 - Keep `debug.keystore` and `signingConfigs` untouched; R8 minification & resource shrinking enabled in `release`.
+- **Persistent Signing & GitHub Hygiene**: `app/signing/persistent-debug.keystore.base64` pins the debug signing key across GitHub exports/imports; `app/build.gradle.kts` (`syncPersistentKeystore`) syncs it to `${rootDir}/debug.keystore` and `${rootDir}/debug.keystore.base64` before build/signing tasks with configuration-cache safety, while `.gitignore` excludes transient `.gradle/`, `**/build/`, `local.properties`, and binary `*.keystore` artifacts.
