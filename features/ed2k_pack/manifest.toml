@@ -1,6 +1,0 @@
-[pack]
-entry = "pack.py"
-class = "ED2kPack"
-dependencies = []
-version = "2.1.2"
-gdMinVersion = "4.6.6"

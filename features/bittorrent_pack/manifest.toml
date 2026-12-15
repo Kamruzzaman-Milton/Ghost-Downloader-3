@@ -1,6 +1,0 @@
-[pack]
-entry = "pack.py"
-class = "BitTorrentPack"
-dependencies = []
-version = "1.4.3"
-gdMinVersion = "4.6.6"

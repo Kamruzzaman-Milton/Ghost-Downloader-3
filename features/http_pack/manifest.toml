@@ -1,6 +1,0 @@
-[pack]
-entry = "pack.py"
-class = "HttpPack"
-dependencies = []
-version = "1.2.6"
-gdMinVersion = "4.6.2"
