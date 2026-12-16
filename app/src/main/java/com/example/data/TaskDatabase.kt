@@ -10,6 +10,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import android.content.Context
 import com.example.models.TaskStatus
 import kotlinx.coroutines.flow.Flow
@@ -40,7 +42,9 @@ data class DownloadTaskEntity(
     val checksumType: String = "",
     val checksumExpected: String = "",
     val checksumActual: String = "",
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val elapsedActiveMs: Long = 0L,
+    val avgSpeedBytesPerSec: Long = 0L
 ) {
     val taskStatus: TaskStatus
         get() = runCatching { TaskStatus.valueOf(status) }.getOrDefault(TaskStatus.PAUSED)
@@ -73,13 +77,13 @@ interface TaskDao {
     @Query("UPDATE download_tasks SET status = :status, errorMessage = :errorMessage WHERE taskId = :taskId")
     suspend fun updateStatus(taskId: String, status: String, errorMessage: String? = null)
 
-    @Query("UPDATE download_tasks SET downloadedBytes = :downloaded, fileSize = :fileSize, chunksJson = :chunksJson WHERE taskId = :taskId")
-    suspend fun updateProgress(taskId: String, downloaded: Long, fileSize: Long, chunksJson: String)
+    @Query("UPDATE download_tasks SET downloadedBytes = :downloaded, fileSize = :fileSize, chunksJson = :chunksJson, elapsedActiveMs = :elapsedActiveMs WHERE taskId = :taskId")
+    suspend fun updateProgress(taskId: String, downloaded: Long, fileSize: Long, chunksJson: String, elapsedActiveMs: Long)
 
-    @Query("UPDATE download_tasks SET filesJson = :filesJson, downloadedBytes = :downloaded WHERE taskId = :taskId")
-    suspend fun updateFilesProgress(taskId: String, filesJson: String, downloaded: Long)
+    @Query("UPDATE download_tasks SET filesJson = :filesJson, downloadedBytes = :downloaded, elapsedActiveMs = :elapsedActiveMs WHERE taskId = :taskId")
+    suspend fun updateFilesProgress(taskId: String, filesJson: String, downloaded: Long, elapsedActiveMs: Long)
 
-    @Query("UPDATE download_tasks SET status = :status, completedAt = :completedAt, downloadedBytes = :downloaded, fileSize = :fileSize, publicUri = :publicUri, localPath = :localPath, errorMessage = NULL WHERE taskId = :taskId")
+    @Query("UPDATE download_tasks SET status = :status, completedAt = :completedAt, downloadedBytes = :downloaded, fileSize = :fileSize, publicUri = :publicUri, localPath = :localPath, elapsedActiveMs = :elapsedActiveMs, avgSpeedBytesPerSec = :avgSpeedBytesPerSec, errorMessage = NULL WHERE taskId = :taskId")
     suspend fun markCompleted(
         taskId: String,
         status: String,
@@ -87,7 +91,9 @@ interface TaskDao {
         downloaded: Long,
         fileSize: Long,
         publicUri: String,
-        localPath: String
+        localPath: String,
+        elapsedActiveMs: Long,
+        avgSpeedBytesPerSec: Long
     )
 
     @Query("UPDATE download_tasks SET checksumType = :type, checksumExpected = :expected, checksumActual = :actual WHERE taskId = :taskId")
@@ -103,7 +109,7 @@ interface TaskDao {
     suspend fun deleteCompleted()
 }
 
-@Database(entities = [DownloadTaskEntity::class], version = 1, exportSchema = false)
+@Database(entities = [DownloadTaskEntity::class], version = 2, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun taskDao(): TaskDao
 
@@ -111,13 +117,20 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE download_tasks ADD COLUMN elapsedActiveMs INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE download_tasks ADD COLUMN avgSpeedBytesPerSec INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "ghost_downloader.db"
-                ).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
             }
         }
     }
@@ -133,18 +146,29 @@ class TaskRepository(private val dao: TaskDao) {
     suspend fun updateStatus(taskId: String, status: TaskStatus, error: String? = null) =
         dao.updateStatus(taskId, status.name, error)
 
-    suspend fun updateProgress(taskId: String, downloaded: Long, fileSize: Long, chunksJson: String) =
-        dao.updateProgress(taskId, downloaded, fileSize, chunksJson)
+    suspend fun updateProgress(
+        taskId: String,
+        downloaded: Long,
+        fileSize: Long,
+        chunksJson: String,
+        elapsedActiveMs: Long
+    ) = dao.updateProgress(taskId, downloaded, fileSize, chunksJson, elapsedActiveMs)
 
-    suspend fun updateFilesProgress(taskId: String, filesJson: String, downloaded: Long) =
-        dao.updateFilesProgress(taskId, filesJson, downloaded)
+    suspend fun updateFilesProgress(
+        taskId: String,
+        filesJson: String,
+        downloaded: Long,
+        elapsedActiveMs: Long
+    ) = dao.updateFilesProgress(taskId, filesJson, downloaded, elapsedActiveMs)
 
     suspend fun markCompleted(
         taskId: String,
         downloaded: Long,
         fileSize: Long,
         publicUri: String,
-        localPath: String
+        localPath: String,
+        elapsedActiveMs: Long,
+        avgSpeedBytesPerSec: Long
     ) = dao.markCompleted(
         taskId = taskId,
         status = TaskStatus.COMPLETED.name,
@@ -152,7 +176,9 @@ class TaskRepository(private val dao: TaskDao) {
         downloaded = downloaded,
         fileSize = fileSize,
         publicUri = publicUri,
-        localPath = localPath
+        localPath = localPath,
+        elapsedActiveMs = elapsedActiveMs,
+        avgSpeedBytesPerSec = avgSpeedBytesPerSec
     )
 
     suspend fun updateChecksum(taskId: String, type: String, expected: String, actual: String) =

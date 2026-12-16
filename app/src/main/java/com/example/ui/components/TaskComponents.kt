@@ -1,9 +1,9 @@
 package com.example.ui.components
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -30,7 +29,9 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.InstallMobile
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material.icons.rounded.Add
@@ -73,6 +74,7 @@ import com.example.models.DownloadCategory
 import com.example.models.FormatUtils
 import com.example.models.TaskRuntimeMetrics
 import com.example.models.TaskStatus
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -91,6 +93,8 @@ fun TaskCard(
     val status = task.taskStatus
     val chunks = metrics?.chunks?.takeIf { it.isNotEmpty() }
         ?: ChunkBlock.decodeList(task.chunksJson)
+    val fileExt = FormatUtils.extractExtension(task.name).uppercase(Locale.US)
+    val pct = (task.progressFraction * 100f).toInt().coerceIn(0, 100)
 
     val statusColor = when (status) {
         TaskStatus.RUNNING -> MaterialTheme.colorScheme.primary
@@ -98,6 +102,19 @@ fun TaskCard(
         TaskStatus.PAUSED -> Color(0xFFF59E0B)
         TaskStatus.COMPLETED -> MaterialTheme.colorScheme.tertiary
         TaskStatus.FAILED -> MaterialTheme.colorScheme.error
+    }
+
+    val effectiveElapsedMs = when {
+        status == TaskStatus.RUNNING && metrics != null && metrics.elapsedMs > 0L -> metrics.elapsedMs
+        task.elapsedActiveMs > 0L -> task.elapsedActiveMs
+        status == TaskStatus.COMPLETED && task.completedAt > task.createdAt -> (task.completedAt - task.createdAt)
+        else -> 0L
+    }
+    val effectiveAvgSpeed = when {
+        task.avgSpeedBytesPerSec > 0L -> task.avgSpeedBytesPerSec
+        status == TaskStatus.COMPLETED && effectiveElapsedMs > 0L && task.downloadedBytes > 0L ->
+            (task.downloadedBytes * 1000L) / effectiveElapsedMs
+        else -> 0L
     }
 
     Card(
@@ -110,12 +127,20 @@ fun TaskCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (status == TaskStatus.RUNNING) {
+                statusColor.copy(alpha = 0.35f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+            }
+        ),
         shape = MaterialTheme.shapes.medium
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -123,18 +148,32 @@ fun TaskCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // File Type & Extension Tile (always clearly visible)
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = statusColor.copy(alpha = 0.14f),
-                    modifier = Modifier.size(44.dp)
+                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.28f)),
+                    modifier = Modifier.size(48.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(2.dp)
+                    ) {
                         Icon(
                             imageVector = categoryIcon(task.category),
                             contentDescription = task.category,
                             tint = statusColor,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(20.dp)
                         )
+                        if (fileExt.isNotEmpty()) {
+                            Text(
+                                text = fileExt.take(5),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = statusColor,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
 
@@ -143,23 +182,29 @@ fun TaskCard(
                         text = task.name,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(4.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        // Prominent File Type + Extension pill
                         BadgePill(
-                            text = task.packId.uppercase(),
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            text = if (fileExt.isNotEmpty()) "${task.category} · .$fileExt" else task.category,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                         BadgePill(
                             text = status.label,
                             containerColor = statusColor.copy(alpha = 0.16f),
                             contentColor = statusColor
+                        )
+                        BadgePill(
+                            text = task.packId.uppercase(),
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         if (task.supportsRange && status != TaskStatus.COMPLETED) {
                             BadgePill(
@@ -316,65 +361,206 @@ fun TaskCard(
                 }
             }
 
-            // Metrics row (tabular JetBrains Mono)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val sizeLabel = if (task.fileSize > 0L) {
-                    "${FormatUtils.formatBytes(task.downloadedBytes)} / ${FormatUtils.formatBytes(task.fileSize)}"
-                } else {
-                    FormatUtils.formatBytes(task.downloadedBytes)
-                }
-                Text(
-                    text = sizeLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // Information-rich telemetry section
+            if (status == TaskStatus.RUNNING && metrics != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (status == TaskStatus.RUNNING && metrics != null) {
-                        val rightText = buildString {
-                            if (!metrics.statusNote.isNullOrBlank()) {
-                                append(metrics.statusNote)
-                                append(" · ")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            val sizeLabel = if (task.fileSize > 0L) {
+                                "${FormatUtils.formatBytes(task.downloadedBytes)} / ${FormatUtils.formatBytes(task.fileSize)} ($pct%)"
+                            } else {
+                                FormatUtils.formatBytes(task.downloadedBytes)
                             }
-                            append(FormatUtils.formatSpeed(metrics.speedBytesPerSec))
-                            if (metrics.etaSeconds >= 0L) {
-                                append(" · ")
-                                append(FormatUtils.formatEta(metrics.etaSeconds))
+                            Text(
+                                text = sizeLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            val workerLabel = metrics.statusNote ?: "${metrics.activeWorkers} active workers"
+                            Text(
+                                text = workerLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = FormatUtils.formatSpeed(metrics.speedBytesPerSec),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = FormatUtils.formatEtaHuman(metrics.etaSeconds),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+                    }
+                }
+            } else if (status == TaskStatus.COMPLETED) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = FormatUtils.formatBytes(task.downloadedBytes.coerceAtLeast(task.fileSize)),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (effectiveElapsedMs > 0L) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Schedule,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = FormatUtils.formatDuration(effectiveElapsedMs),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (effectiveAvgSpeed > 0L) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Speed,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.tertiary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "Avg ${FormatUtils.formatSpeed(effectiveAvgSpeed)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.tertiary
+                                    )
+                                }
                             }
                         }
+
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("delete_task_${task.taskId}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = "Delete task",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            } else {
+                // WAITING / PAUSED / FAILED footer
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val sizeLabel = if (task.fileSize > 0L) {
+                        "${FormatUtils.formatBytes(task.downloadedBytes)} / ${FormatUtils.formatBytes(task.fileSize)} ($pct%)"
+                    } else {
+                        FormatUtils.formatBytes(task.downloadedBytes)
+                    }
+                    Text(
+                        text = sizeLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (status == TaskStatus.FAILED && !task.errorMessage.isNullOrBlank()) {
+                            Text(
+                                text = task.errorMessage,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                        } else if (status == TaskStatus.PAUSED && task.downloadedBytes > 0L) {
+                            Text(
+                                text = "Progress saved",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFF59E0B)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("delete_task_${task.taskId}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = "Delete task",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Extra delete icon row for RUNNING tasks so users can cancel/delete anytime
+            if (status == TaskStatus.RUNNING) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (effectiveElapsedMs > 0L) {
                         Text(
-                            text = rightText,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    } else if (status == TaskStatus.FAILED && !task.errorMessage.isNullOrBlank()) {
-                        Text(
-                            text = task.errorMessage,
+                            text = "Elapsed ${FormatUtils.formatDuration(effectiveElapsedMs)}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                    } else if (status == TaskStatus.COMPLETED && task.fileSize > 0L) {
-                        Text(
-                            text = "100% · ${task.category}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.tertiary
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
                         )
                     }
-
                     IconButton(
                         onClick = onDelete,
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(32.dp)
                             .testTag("delete_task_${task.taskId}")
                     ) {
                         Icon(

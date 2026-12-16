@@ -14,7 +14,12 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import org.json.JSONObject
@@ -23,21 +28,64 @@ import java.net.Proxy
 import java.net.URLDecoder
 import java.nio.charset.Charset
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 object HttpClientFactory {
-    fun buildClient(settings: AppSettings, connectTimeoutSec: Long = 15L): OkHttpClient {
-        val builder = OkHttpClient.Builder()
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .connectTimeout(connectTimeoutSec, TimeUnit.SECONDS)
-            .readTimeout(30L, TimeUnit.SECONDS)
-            .writeTimeout(30L, TimeUnit.SECONDS)
+    private data class ClientKey(
+        val proxyEnabled: Boolean,
+        val proxyHost: String,
+        val proxyPort: Int,
+        val connectTimeoutSec: Long,
+        val multiTcpHttp11: Boolean
+    )
 
-        if (settings.proxyEnabled && settings.proxyHost.isNotBlank()) {
-            builder.proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(settings.proxyHost.trim(), settings.proxyPort)))
+    private val clientCache = ConcurrentHashMap<ClientKey, OkHttpClient>()
+
+    fun buildClient(
+        settings: AppSettings,
+        connectTimeoutSec: Long = 15L,
+        multiTcpHttp11: Boolean = false
+    ): OkHttpClient {
+        val cleanHost = if (settings.proxyEnabled) settings.proxyHost.trim() else ""
+        val cleanPort = if (settings.proxyEnabled) settings.proxyPort else 0
+        val key = ClientKey(
+            proxyEnabled = settings.proxyEnabled && cleanHost.isNotBlank(),
+            proxyHost = cleanHost,
+            proxyPort = cleanPort,
+            connectTimeoutSec = connectTimeoutSec,
+            multiTcpHttp11 = multiTcpHttp11
+        )
+        return clientCache.getOrPut(key) {
+            val dispatcher = Dispatcher().apply {
+                maxRequests = 128
+                maxRequestsPerHost = 64
+            }
+            val pool = ConnectionPool(
+                if (multiTcpHttp11) 64 else 16,
+                45L,
+                TimeUnit.SECONDS
+            )
+            val builder = OkHttpClient.Builder()
+                .dispatcher(dispatcher)
+                .connectionPool(pool)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .retryOnConnectionFailure(true)
+                .connectTimeout(connectTimeoutSec, TimeUnit.SECONDS)
+                .readTimeout(30L, TimeUnit.SECONDS)
+                .writeTimeout(30L, TimeUnit.SECONDS)
+
+            if (multiTcpHttp11) {
+                builder.protocols(listOf(Protocol.HTTP_1_1))
+            }
+            if (key.proxyEnabled) {
+                builder.proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(cleanHost, cleanPort)))
+            }
+            builder.build()
         }
-        return builder.build()
     }
 }
 
@@ -231,7 +279,12 @@ class LinkProbeCoordinator(private val context: Context) {
                             headers.forEach { (k, v) -> header(k, v) }
                             header("Range", "bytes=0-0")
                         }.build()
-                        client.newCall(req).execute().use { it.isSuccessful || it.code == 206 }
+                        val call = client.newCall(req)
+                        executeCancellable(call) { resp ->
+                            val success = resp.isSuccessful || resp.code == 206
+                            call.cancel()
+                            success
+                        }
                     }.getOrDefault(false)
                     Triple(name, candidateUrl, if (ok) System.currentTimeMillis() - start else Long.MAX_VALUE)
                 }
@@ -266,7 +319,7 @@ class LinkProbeCoordinator(private val context: Context) {
         return regex.find(url)?.groupValues?.getOrNull(1)?.removeSuffix(".pdf")
     }
 
-    private fun probeArxiv(
+    private suspend fun probeArxiv(
         arxivId: String,
         originalUrl: String,
         headers: Map<String, String>,
@@ -503,8 +556,22 @@ class LinkProbeCoordinator(private val context: Context) {
         }
     }
 
+    private suspend fun <T> executeCancellable(call: Call, block: (Response) -> T): T {
+        return suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { call.cancel() }
+            try {
+                call.execute().use { resp ->
+                    val res = block(resp)
+                    if (cont.isActive) cont.resume(res)
+                }
+            } catch (t: Throwable) {
+                if (cont.isActive) cont.resumeWithException(t)
+            }
+        }
+    }
+
     // Priority 100: Range: bytes=1-1 probe + M3U8 auto-detection + 403 Referer fallback
-    private fun probeHttpDirect(
+    private suspend fun probeHttpDirect(
         url: String,
         originalUrl: String,
         headers: Map<String, String>,
@@ -541,7 +608,7 @@ class LinkProbeCoordinator(private val context: Context) {
         throw err ?: IllegalStateException("Probe failed")
     }
 
-    private fun probeHttpOnce(
+    private suspend fun probeHttpOnce(
         url: String,
         originalUrl: String,
         headers: Map<String, String>,
@@ -556,71 +623,97 @@ class LinkProbeCoordinator(private val context: Context) {
             header("Range", "bytes=1-1")
         }.build()
 
-        client.newCall(req1).execute().use { resp ->
+        val call1 = client.newCall(req1)
+        val firstOutcome = executeCancellable(call1) { resp ->
             val contentType = resp.header("Content-Type")?.substringBefore(';')?.trim()
             if (isM3u8Response(resp, contentType)) {
-                probeM3u8(resp.request.url.toString(), headers, client, badgeNote)?.let { return it }
+                val finalUrl = resp.request.url.toString()
+                call1.cancel()
+                return@executeCancellable Pair<RemoteProbeResult?, String?>(null, finalUrl)
             }
 
             if (resp.code == 206) {
                 val totalSize = parseContentRangeTotal(resp.header("Content-Range"))
-                val fileName = resolveFileName(resp, resp.request.url.toString(), contentType)
-                return RemoteProbeResult(
-                    packId = packId,
-                    packLabel = packLabel,
-                    originalUrl = originalUrl,
-                    resolvedUrl = resp.request.url.toString(),
-                    fileName = fileName,
-                    fileSize = totalSize,
-                    supportsRange = totalSize > 0L,
-                    contentType = contentType,
-                    headers = headers,
-                    badgeNote = badgeNote,
-                    fallbackUrls = fallbackUrls
+                val finalUrl = resp.request.url.toString()
+                val fileName = resolveFileName(resp, finalUrl, contentType)
+                call1.cancel()
+                return@executeCancellable Pair(
+                    RemoteProbeResult(
+                        packId = packId,
+                        packLabel = packLabel,
+                        originalUrl = originalUrl,
+                        resolvedUrl = finalUrl,
+                        fileName = fileName,
+                        fileSize = totalSize,
+                        supportsRange = totalSize > 0L,
+                        contentType = contentType,
+                        headers = headers,
+                        badgeNote = badgeNote,
+                        fallbackUrls = fallbackUrls
+                    ),
+                    null
                 )
             }
 
             if (resp.isSuccessful) {
                 val cl = resp.header("Content-Length")?.toLongOrNull() ?: -1L
                 val acceptRanges = resp.header("Accept-Ranges")?.equals("bytes", ignoreCase = true) == true
-                val fileName = resolveFileName(resp, resp.request.url.toString(), contentType)
-                return RemoteProbeResult(
-                    packId = packId,
-                    packLabel = packLabel,
-                    originalUrl = originalUrl,
-                    resolvedUrl = resp.request.url.toString(),
-                    fileName = fileName,
-                    fileSize = cl,
-                    supportsRange = acceptRanges && cl > 0L,
-                    contentType = contentType,
-                    headers = headers,
-                    badgeNote = badgeNote,
-                    fallbackUrls = fallbackUrls
-                )
-            }
-
-            // Fallback 2: Range bytes=0-0 if server rejected 1-1
-            val req0 = Request.Builder().url(url).apply {
-                headers.forEach { (k, v) -> header(k, v) }
-                header("Range", "bytes=0-0")
-            }.build()
-            client.newCall(req0).execute().use { resp0 ->
-                if (resp0.isSuccessful || resp0.code == 206) {
-                    val ct0 = resp0.header("Content-Type")?.substringBefore(';')?.trim()
-                    if (isM3u8Response(resp0, ct0)) {
-                        probeM3u8(resp0.request.url.toString(), headers, client, badgeNote)?.let { return it }
-                    }
-                    val total0 = if (resp0.code == 206) {
-                        parseContentRangeTotal(resp0.header("Content-Range"))
-                    } else {
-                        resp0.header("Content-Length")?.toLongOrNull() ?: -1L
-                    }
-                    val fileName = resolveFileName(resp0, resp0.request.url.toString(), ct0)
-                    return RemoteProbeResult(
+                val finalUrl = resp.request.url.toString()
+                val fileName = resolveFileName(resp, finalUrl, contentType)
+                call1.cancel()
+                return@executeCancellable Pair(
+                    RemoteProbeResult(
                         packId = packId,
                         packLabel = packLabel,
                         originalUrl = originalUrl,
-                        resolvedUrl = resp0.request.url.toString(),
+                        resolvedUrl = finalUrl,
+                        fileName = fileName,
+                        fileSize = cl,
+                        supportsRange = acceptRanges && cl > 0L,
+                        contentType = contentType,
+                        headers = headers,
+                        badgeNote = badgeNote,
+                        fallbackUrls = fallbackUrls
+                    ),
+                    null
+                )
+            }
+            call1.cancel()
+            Pair(null, null)
+        }
+
+        firstOutcome.first?.let { return it }
+        firstOutcome.second?.let { m3u8Url ->
+            probeM3u8(m3u8Url, headers, client, badgeNote)?.let { return it }
+        }
+
+        // Fallback 2: Range bytes=0-0 if server rejected 1-1
+        val req0 = Request.Builder().url(url).apply {
+            headers.forEach { (k, v) -> header(k, v) }
+            header("Range", "bytes=0-0")
+        }.build()
+        val call0 = client.newCall(req0)
+        val zeroOutcome = executeCancellable(call0) { resp0 ->
+            if (resp0.isSuccessful || resp0.code == 206) {
+                val ct0 = resp0.header("Content-Type")?.substringBefore(';')?.trim()
+                val finalUrl = resp0.request.url.toString()
+                if (isM3u8Response(resp0, ct0)) {
+                    call0.cancel()
+                    return@executeCancellable Pair<RemoteProbeResult?, String?>(null, finalUrl)
+                }
+                val total0 = if (resp0.code == 206) {
+                    parseContentRangeTotal(resp0.header("Content-Range"))
+                } else {
+                    resp0.header("Content-Length")?.toLongOrNull() ?: -1L
+                }
+                val fileName = resolveFileName(resp0, finalUrl, ct0)
+                call0.cancel()
+                Pair(
+                    RemoteProbeResult(
+                        packId = packId,
+                        packLabel = packLabel,
+                        originalUrl = originalUrl,
+                        resolvedUrl = finalUrl,
                         fileName = fileName,
                         fileSize = total0,
                         supportsRange = resp0.code == 206 && total0 > 0L,
@@ -628,30 +721,47 @@ class LinkProbeCoordinator(private val context: Context) {
                         headers = headers,
                         badgeNote = badgeNote,
                         fallbackUrls = fallbackUrls
-                    )
-                }
+                    ),
+                    null
+                )
+            } else {
+                call0.cancel()
+                Pair(null, null)
             }
+        }
+        zeroOutcome.first?.let { return it }
+        zeroOutcome.second?.let { m3u8Url ->
+            probeM3u8(m3u8Url, headers, client, badgeNote)?.let { return it }
+        }
 
-            // Fallback 3: Plain GET without Range header for CDNs/signed URLs rejecting Range probes
-            val reqPlain = Request.Builder().url(url).apply {
-                headers.forEach { (k, v) -> header(k, v) }
-            }.build()
-            client.newCall(reqPlain).execute().use { respPlain ->
-                if (!respPlain.isSuccessful) {
-                    error("HTTP ${respPlain.code}: ${respPlain.message.ifBlank { "Request failed" }}")
-                }
-                val ctPlain = respPlain.header("Content-Type")?.substringBefore(';')?.trim()
-                if (isM3u8Response(respPlain, ctPlain)) {
-                    probeM3u8(respPlain.request.url.toString(), headers, client, badgeNote)?.let { return it }
-                }
-                val clPlain = respPlain.header("Content-Length")?.toLongOrNull() ?: -1L
-                val acceptRanges = respPlain.header("Accept-Ranges")?.equals("bytes", ignoreCase = true) == true
-                val fileName = resolveFileName(respPlain, respPlain.request.url.toString(), ctPlain)
-                return RemoteProbeResult(
+        // Fallback 3: Plain GET without Range header for CDNs/signed URLs rejecting Range probes
+        val reqPlain = Request.Builder().url(url).apply {
+            headers.forEach { (k, v) -> header(k, v) }
+        }.build()
+        val callPlain = client.newCall(reqPlain)
+        val plainOutcome = executeCancellable(callPlain) { respPlain ->
+            if (!respPlain.isSuccessful) {
+                val code = respPlain.code
+                val msg = respPlain.message.ifBlank { "Request failed" }
+                callPlain.cancel()
+                error("HTTP $code: $msg")
+            }
+            val ctPlain = respPlain.header("Content-Type")?.substringBefore(';')?.trim()
+            val finalUrl = respPlain.request.url.toString()
+            if (isM3u8Response(respPlain, ctPlain)) {
+                callPlain.cancel()
+                return@executeCancellable Pair<RemoteProbeResult?, String?>(null, finalUrl)
+            }
+            val clPlain = respPlain.header("Content-Length")?.toLongOrNull() ?: -1L
+            val acceptRanges = respPlain.header("Accept-Ranges")?.equals("bytes", ignoreCase = true) == true
+            val fileName = resolveFileName(respPlain, finalUrl, ctPlain)
+            callPlain.cancel()
+            Pair(
+                RemoteProbeResult(
                     packId = packId,
                     packLabel = packLabel,
                     originalUrl = originalUrl,
-                    resolvedUrl = respPlain.request.url.toString(),
+                    resolvedUrl = finalUrl,
                     fileName = fileName,
                     fileSize = clPlain,
                     supportsRange = acceptRanges && clPlain > 0L,
@@ -659,9 +769,15 @@ class LinkProbeCoordinator(private val context: Context) {
                     headers = headers,
                     badgeNote = badgeNote,
                     fallbackUrls = fallbackUrls
-                )
-            }
+                ),
+                null
+            )
         }
+        plainOutcome.first?.let { return it }
+        plainOutcome.second?.let { m3u8Url ->
+            probeM3u8(m3u8Url, headers, client, badgeNote)?.let { return it }
+        }
+        error("Probe failed")
     }
 
     private fun isM3u8Response(resp: Response, contentType: String?): Boolean {

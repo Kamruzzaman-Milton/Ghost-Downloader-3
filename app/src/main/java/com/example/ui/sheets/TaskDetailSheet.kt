@@ -105,12 +105,20 @@ fun TaskDetailSheet(
                 overflow = TextOverflow.Ellipsis
             )
 
+            val ext = FormatUtils.extractExtension(task.name).uppercase()
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 BadgePill(
                     text = task.packId.uppercase(),
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                 )
+                if (ext.isNotEmpty()) {
+                    BadgePill(
+                        text = ".$ext",
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
                 BadgePill(
                     text = task.taskStatus.label,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -123,6 +131,19 @@ fun TaskDetailSheet(
                 )
             }
 
+            val elapsedMs = when {
+                task.taskStatus == TaskStatus.RUNNING && metrics != null && metrics.elapsedMs > 0L -> metrics.elapsedMs
+                task.elapsedActiveMs > 0L -> task.elapsedActiveMs
+                task.taskStatus == TaskStatus.COMPLETED && task.completedAt > task.createdAt -> (task.completedAt - task.createdAt)
+                else -> 0L
+            }
+            val avgSpeed = when {
+                task.avgSpeedBytesPerSec > 0L -> task.avgSpeedBytesPerSec
+                task.taskStatus == TaskStatus.COMPLETED && elapsedMs > 0L && task.downloadedBytes > 0L ->
+                    (task.downloadedBytes * 1000L) / elapsedMs
+                else -> 0L
+            }
+
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 shape = RoundedCornerShape(14.dp),
@@ -133,6 +154,14 @@ fun TaskDetailSheet(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text("Size: ${FormatUtils.formatBytes(task.downloadedBytes)} / ${FormatUtils.formatBytes(task.fileSize)}", style = MaterialTheme.typography.labelMedium)
+                    if (elapsedMs > 0L) {
+                        val speedSuffix = if (avgSpeed > 0L) " · Avg ${FormatUtils.formatSpeed(avgSpeed)}" else ""
+                        Text(
+                            text = "Duration: ${FormatUtils.formatDuration(elapsedMs)}$speedSuffix",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
                     Text("Path: ${task.localPath}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("Source: ${task.resolvedUrl}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }

@@ -368,7 +368,11 @@ class CapturePopupViewModel(application: Application) : AndroidViewModel(applica
 
     fun updateFileName(name: String) {
         val cat = DownloadCategory.classify(name, _state.value.probeResult?.contentType)
-        _state.value = _state.value.copy(fileNameInput = name, selectedCategory = cat)
+        _state.value = _state.value.copy(
+            fileNameInput = name,
+            hasUserEditedName = true,
+            selectedCategory = cat
+        )
     }
 
     fun updateCategory(category: DownloadCategory) {
@@ -410,7 +414,14 @@ class CapturePopupViewModel(application: Application) : AndroidViewModel(applica
             val res = probeCoordinator.probe(firstUrl, parsedHeaders, currentSettings)
             res.fold(
                 onSuccess = { probe ->
-                    val chosenName = _state.value.fileNameInput.ifBlank { probe.fileName }
+                    val currentName = _state.value.fileNameInput
+                    val currentExt = FormatUtils.extractExtension(currentName)
+                    val probeExt = FormatUtils.extractExtension(probe.fileName)
+                    val shouldPreferProbe = currentName.isBlank() ||
+                        (!_state.value.hasUserEditedName &&
+                            (currentExt.isEmpty() || FormatUtils.isLikelyNonFileExtension(currentExt)) &&
+                            probeExt.isNotEmpty() && !FormatUtils.isLikelyNonFileExtension(probeExt))
+                    val chosenName = if (shouldPreferProbe) probe.fileName else currentName
                     val category = DownloadCategory.classify(chosenName, probe.contentType)
                     _state.value = _state.value.copy(
                         isProbing = false,
@@ -439,6 +450,7 @@ class CapturePopupViewModel(application: Application) : AndroidViewModel(applica
             rawUrlInput = current.rawUrlInput,
             headers = parsedHeaders,
             fileNameInput = current.fileNameInput,
+            hasUserEditedName = current.hasUserEditedName,
             selectedCategory = current.selectedCategory,
             subworkerCount = current.subworkerCount,
             existingProbe = current.probeResult,

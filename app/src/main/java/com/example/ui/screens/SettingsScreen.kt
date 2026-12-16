@@ -198,8 +198,8 @@ fun SettingsScreen(
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
                 SwitchSettingRow(
-                    title = "Auto Speed-Up",
-                    subtitle = "Automatically rebalance stalled chunks across workers",
+                    title = "Auto Speed-Up (Turbo Multi-TCP)",
+                    subtitle = "Open parallel TCP streams + rebalance stalled chunks across workers",
                     checked = settings.autoSpeedUp,
                     onCheckedChange = { checked -> onUpdateSettings { it.copy(autoSpeedUp = checked) } }
                 )

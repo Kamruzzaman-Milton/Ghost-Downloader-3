@@ -13,7 +13,7 @@ enum class TaskStatus(val label: String) {
 }
 
 enum class DownloadCategory(val label: String, val extensions: Set<String>) {
-    VIDEO("Video", setOf("mp4", "mkv", "webm", "avi", "mov", "flv", "ts", "m4v", "m3u8", "mpd")),
+    VIDEO("Video", setOf("mp4", "mkv", "webm", "avi", "mov", "flv", "ts", "m4v", "3gp", "3g2", "mpg", "mpeg", "wmv", "vob", "m3u8", "mpd")),
     AUDIO("Audio", setOf("mp3", "flac", "aac", "wav", "ogg", "m4a", "opus", "wma")),
     IMAGES("Images", setOf("jpg", "jpeg", "png", "webp", "gif", "svg", "bmp", "avif", "heic")),
     SUBTITLES("Subtitles", setOf("srt", "ass", "vtt", "sub", "ssa", "lrc")),
@@ -178,7 +178,8 @@ data class TaskRuntimeMetrics(
     val etaSeconds: Long = -1L,
     val activeWorkers: Int = 0,
     val chunks: List<ChunkBlock> = emptyList(),
-    val statusNote: String? = null
+    val statusNote: String? = null,
+    val elapsedMs: Long = 0L
 )
 
 object HeaderJsonCodec {
@@ -202,6 +203,14 @@ object HeaderJsonCodec {
 }
 
 object FormatUtils {
+    val VIDEO_EXTENSION_PRESETS = listOf("mp4", "mkv", "3gp", "webm", "mov", "avi", "ts")
+    val GENERAL_EXTENSION_PRESETS = listOf("mp3", "m4a", "apk", "zip", "pdf")
+
+    private val NON_FILE_TLDS = setOf(
+        "com", "net", "org", "io", "co", "in", "bd", "uk", "us", "info", "biz",
+        "php", "html", "htm", "asp", "aspx", "jsp", "cgi", "do", "action"
+    )
+
     fun formatBytes(bytes: Long): String {
         if (bytes < 0L) return "Unknown"
         if (bytes < 1024L) return "$bytes B"
@@ -228,6 +237,58 @@ object FormatUtils {
         } else {
             String.format(Locale.US, "%02d:%02d", mins, secs)
         }
+    }
+
+    fun formatEtaHuman(seconds: Long): String {
+        if (seconds < 0L) return "Calculating..."
+        if (seconds < 60L) return "${seconds}s left"
+        val hrs = seconds / 3600L
+        val mins = (seconds % 3600L) / 60L
+        val secs = seconds % 60L
+        return when {
+            hrs > 0L -> "${hrs}h ${mins}m left"
+            secs > 0L -> "${mins}m ${secs}s left"
+            else -> "${mins}m left"
+        }
+    }
+
+    fun formatDuration(durationMs: Long): String {
+        if (durationMs <= 0L) return "< 1s"
+        val totalSec = (durationMs / 1000L).coerceAtLeast(1L)
+        val hrs = totalSec / 3600L
+        val mins = (totalSec % 3600L) / 60L
+        val secs = totalSec % 60L
+        return when {
+            hrs > 0L -> "${hrs}h ${mins}m ${secs}s"
+            mins > 0L -> if (secs > 0L) "${mins}m ${secs}s" else "${mins}m"
+            else -> "${secs}s"
+        }
+    }
+
+    fun extractExtension(fileName: String): String {
+        val trimmed = fileName.trim()
+        val dot = trimmed.lastIndexOf('.')
+        if (dot <= 0 || dot >= trimmed.length - 1) return ""
+        val ext = trimmed.substring(dot + 1).lowercase(Locale.US)
+        return if (ext.length <= 10 && ext.all { it.isLetterOrDigit() }) ext else ""
+    }
+
+    fun splitFileName(fileName: String): Pair<String, String> {
+        val ext = extractExtension(fileName)
+        if (ext.isEmpty()) return fileName to ""
+        val dot = fileName.lastIndexOf('.')
+        return fileName.substring(0, dot) to ext
+    }
+
+    fun replaceExtension(fileName: String, newExtRaw: String): String {
+        val cleanExt = newExtRaw.trim().trimStart('.').replace(Regex("[^A-Za-z0-9]"), "").lowercase(Locale.US)
+        val (stem, _) = splitFileName(fileName)
+        val safeStem = stem.trimEnd('.').ifBlank { "download" }
+        return if (cleanExt.isEmpty()) safeStem else "$safeStem.$cleanExt"
+    }
+
+    fun isLikelyNonFileExtension(ext: String): Boolean {
+        return ext.lowercase(Locale.US) in NON_FILE_TLDS
     }
 
     fun sanitizeFileName(raw: String): String {

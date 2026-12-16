@@ -81,6 +81,7 @@ class GhostApplication : Application() {
         rawUrlInput: String,
         headers: Map<String, String>,
         fileNameInput: String,
+        hasUserEditedName: Boolean = false,
         selectedCategory: DownloadCategory,
         subworkerCount: Int,
         existingProbe: RemoteProbeResult?,
@@ -115,10 +116,15 @@ class GhostApplication : Application() {
                         headers = FormatUtils.sanitizeHeaders(existingProbe.headers + safeHeaders)
                     )
                     val finalName = fileNameInput.ifBlank { finalProbe.fileName }
+                    val finalCat = if (hasUserEditedName) {
+                        DownloadCategory.classify(finalName, finalProbe.contentType)
+                    } else {
+                        selectedCategory
+                    }
                     engine.enqueueProbeResult(
                         probe = finalProbe,
                         customName = finalName,
-                        selectedCategory = selectedCategory,
+                        selectedCategory = finalCat,
                         subworkerOverride = subworkerCount,
                         startImmediately = true
                     )
@@ -130,7 +136,13 @@ class GhostApplication : Application() {
                     val probe = probeCoordinator.probe(cleanUrl, safeHeaders, currentSettings).getOrElse {
                         buildFallbackProbe(cleanUrl, safeHeaders, fileNameInput.ifBlank { null }, currentSettings.defaultUserAgent)
                     }
-                    val finalName = fileNameInput.ifBlank { probe.fileName }
+                    val inputExt = FormatUtils.extractExtension(fileNameInput)
+                    val probeExt = FormatUtils.extractExtension(probe.fileName)
+                    val preferProbe = fileNameInput.isBlank() ||
+                        (!hasUserEditedName &&
+                            (inputExt.isEmpty() || FormatUtils.isLikelyNonFileExtension(inputExt)) &&
+                            probeExt.isNotEmpty() && !FormatUtils.isLikelyNonFileExtension(probeExt))
+                    val finalName = if (preferProbe) probe.fileName else fileNameInput
                     val cat = DownloadCategory.classify(finalName, probe.contentType)
                     engine.enqueueProbeResult(
                         probe = probe,

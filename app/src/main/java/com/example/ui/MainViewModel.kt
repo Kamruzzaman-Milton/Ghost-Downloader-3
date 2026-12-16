@@ -48,6 +48,7 @@ data class AddDraftUiState(
     val probeError: String? = null,
     val probeResult: RemoteProbeResult? = null,
     val fileNameInput: String = "",
+    val hasUserEditedName: Boolean = false,
     val selectedCategory: DownloadCategory = DownloadCategory.OTHER,
     val subworkerCount: Int = 8,
     val selectedM3u8StreamUrl: String? = null,
@@ -430,7 +431,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateDraftFileName(name: String) {
         val cat = DownloadCategory.classify(name, _draftState.value.probeResult?.contentType)
-        _draftState.value = _draftState.value.copy(fileNameInput = name, selectedCategory = cat)
+        _draftState.value = _draftState.value.copy(
+            fileNameInput = name,
+            hasUserEditedName = true,
+            selectedCategory = cat
+        )
     }
 
     fun updateDraftCategory(category: DownloadCategory) {
@@ -471,7 +476,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val res = probeCoordinator.probe(firstUrl, parsedHeaders, settings.value)
             res.fold(
                 onSuccess = { probe ->
-                    val chosenName = state.fileNameInput.ifBlank { probe.fileName }
+                    val currentName = _draftState.value.fileNameInput
+                    val currentExt = FormatUtils.extractExtension(currentName)
+                    val probeExt = FormatUtils.extractExtension(probe.fileName)
+                    val shouldPreferProbe = currentName.isBlank() ||
+                        (!_draftState.value.hasUserEditedName &&
+                            (currentExt.isEmpty() || FormatUtils.isLikelyNonFileExtension(currentExt)) &&
+                            probeExt.isNotEmpty() && !FormatUtils.isLikelyNonFileExtension(probeExt))
+                    val chosenName = if (shouldPreferProbe) probe.fileName else currentName
                     val category = DownloadCategory.classify(chosenName, probe.contentType)
                     _draftState.value = _draftState.value.copy(
                         isProbing = false,

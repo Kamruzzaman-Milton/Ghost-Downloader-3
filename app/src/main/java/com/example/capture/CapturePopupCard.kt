@@ -78,6 +78,7 @@ import com.example.models.DownloadCategory
 import com.example.models.FormatUtils
 import com.example.ui.AddDraftUiState
 import com.example.ui.components.BadgePill
+import com.example.ui.components.FileNameAndExtensionEditor
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -518,15 +519,11 @@ fun CapturePopupOverlay(
                     }
 
                     if (state.batchExpandedUrls.size <= 1) {
-                        OutlinedTextField(
-                            value = state.fileNameInput,
-                            onValueChange = onFileNameChange,
-                            label = { Text("File Name") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("popup_filename_input")
+                        FileNameAndExtensionEditor(
+                            fileName = state.fileNameInput,
+                            selectedCategory = state.selectedCategory,
+                            onFileNameChange = onFileNameChange,
+                            tagPrefix = "popup"
                         )
                     }
 

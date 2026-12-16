@@ -31,15 +31,19 @@ class DownloadForegroundService : Service() {
         val app = application as GhostApplication
         when (intent?.action) {
             ACTION_STOP -> {
-                startForegroundCompat("Stopping...", 0, 0L)
+                monitorJob?.cancel()
+                monitorJob = null
                 runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                runCatching { getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID_ACTIVE) }
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_PAUSE_ALL -> {
-                startForegroundCompat("Pausing downloads...", 0, 0L)
+                monitorJob?.cancel()
+                monitorJob = null
                 app.engine.pauseAll()
                 runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                runCatching { getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID_ACTIVE) }
                 stopSelf()
                 return START_NOT_STICKY
             }

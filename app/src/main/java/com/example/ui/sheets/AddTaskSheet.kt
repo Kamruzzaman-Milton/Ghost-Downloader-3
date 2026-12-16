@@ -56,6 +56,7 @@ import com.example.models.DownloadCategory
 import com.example.models.FormatUtils
 import com.example.ui.AddDraftUiState
 import com.example.ui.components.BadgePill
+import com.example.ui.components.FileNameAndExtensionEditor
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -379,15 +380,11 @@ fun AddTaskSheet(
             }
 
             if (state.batchExpandedUrls.size <= 1) {
-                OutlinedTextField(
-                    value = state.fileNameInput,
-                    onValueChange = onFileNameChange,
-                    label = { Text("File Name (optional override)") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("draft_filename_input")
+                FileNameAndExtensionEditor(
+                    fileName = state.fileNameInput,
+                    selectedCategory = state.selectedCategory,
+                    onFileNameChange = onFileNameChange,
+                    tagPrefix = "draft"
                 )
             }
 

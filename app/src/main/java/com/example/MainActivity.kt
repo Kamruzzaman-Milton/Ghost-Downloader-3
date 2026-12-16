@@ -255,7 +255,7 @@ fun GhostDownloaderApp(viewModel: MainViewModel) {
                         AppTab.TASKS -> {
                             TasksScreen(
                                 tasks = filteredTasks,
-                                allTasksCount = allTasks.size,
+                                allTasks = allTasks,
                                 runtimeMetrics = runtimeMetrics,
                                 totalSpeedBytesPerSec = totalSpeed,
                                 selectedFilter = selectedFilter,
